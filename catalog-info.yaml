@@ -1,0 +1,17 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: gold-ee122
+  description: gold-ee122
+  annotations:
+    backstage.io/techdocs-ref: dir:.
+    github.com/project-slug: github.com?owner=udhayakiran-2609&repo=gold-ee122
+    backstage.io/kubernetes-id: gold-ee122
+  tags:
+    - nodejs
+    - cloud-run
+spec:
+  type: service
+  lifecycle: production
+  owner: group:default/uk
+  system: default

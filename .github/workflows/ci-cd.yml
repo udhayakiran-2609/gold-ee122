@@ -1,0 +1,198 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Required for Workload Identity Federation
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  PROJECT_ID: 
+  REGION: us-central1
+  SERVICE_NAME: 
+  REGISTRY: us-central1-docker.pkg.dev
+  REPO: backstage
+
+jobs:
+  # ─────────────────────────────────────────
+  # JOB 1: Run Tests
+  # ─────────────────────────────────────────
+  test:
+    name: Run Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm install --prefer-offline
+
+      - name: Run tests
+        run: npm test --if-present
+
+      - name: Run lint
+        run: npm run lint --if-present
+
+  # ─────────────────────────────────────────
+  # JOB 2: Build & Push Docker Image
+  # ─────────────────────────────────────────
+  build:
+    name: Build & Push Docker Image
+    runs-on: ubuntu-latest
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    outputs:
+      image: 
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: 
+          service_account: 
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker  --quiet
+
+      - name: Set image name
+        id: image
+        run: |
+          IMAGE="///:"
+          echo "image=${IMAGE}" >> $GITHUB_OUTPUT
+
+      - name: Build Docker image
+        run: |
+          docker build \
+            --tag  \
+            --tag ///:latest \
+            .
+
+      - name: Push Docker image
+        run: |
+          docker push 
+          docker push ///:latest
+
+  # ─────────────────────────────────────────
+  # JOB 3: Deploy to Cloud Run
+  # ─────────────────────────────────────────
+  deploy:
+    name: Deploy to Cloud Run
+    runs-on: ubuntu-latest
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    outputs:
+      service_url: 
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: 
+          service_account: 
+
+      - name: Deploy to Cloud Run
+        id: deploy
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: 
+          image: 
+          region: 
+          flags: |
+            --port=8080
+            --memory=512Mi
+            --cpu=1
+            --min-instances=0
+            --max-instances=10
+            --timeout=300
+            --allow-unauthenticated
+            --service-account=backstage-sa@.iam.gserviceaccount.com
+
+      - name: Show deployed URL
+        run: echo "Deployed to "
+
+  # ─────────────────────────────────────────
+  # JOB 4: Publish TechDocs to GCS
+  # ─────────────────────────────────────────
+  techdocs:
+    name: Publish TechDocs
+    runs-on: ubuntu-latest
+    needs: test
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install TechDocs dependencies
+        run: |
+          pip install mkdocs-techdocs-core
+          npm install -g @techdocs/cli
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: 
+          service_account: 
+
+      - name: Generate TechDocs site
+        run: |
+          techdocs-cli generate \
+            --no-docker \
+            --source-dir . \
+            --output-dir ./site \
+            --verbose
+
+      - name: Publish TechDocs to GCS
+        run: |
+          techdocs-cli publish \
+            --publisher-type googleGcs \
+            --storage-name -techdocs \
+            --entity /component/ \
+            --directory ./site
+
+  # ─────────────────────────────────────────
+  # JOB 5: Summary
+  # ─────────────────────────────────────────
+  summary:
+    name: Pipeline Summary
+    runs-on: ubuntu-latest
+    needs: [test, build, deploy, techdocs]
+    if: always() && github.ref == 'refs/heads/main'
+    steps:
+      - name: Print summary
+        run: |
+          echo "## 🚀 Pipeline Summary" >> $GITHUB_STEP_SUMMARY
+          echo "| Step | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|------|--------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Tests |  |" >> $GITHUB_STEP_SUMMARY
+          echo "| Build |  |" >> $GITHUB_STEP_SUMMARY
+          echo "| Deploy |  |" >> $GITHUB_STEP_SUMMARY
+          echo "| TechDocs |  |" >> $GITHUB_STEP_SUMMARY
+          echo "| Service URL |  |" >> $GITHUB_STEP_SUMMARY
